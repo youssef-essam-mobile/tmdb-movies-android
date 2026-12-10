@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <data>
+
+    </data>
+
+
+
+    <RelativeLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:orientation="vertical"
+            android:padding="8dp"
+            android:layout_height="match_parent">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:orientation="horizontal"
+
+                android:background="@drawable/button_shape"
+                android:layout_height="wrap_content">
+
+                <EditText
+                    android:layout_width="0dp"
+                    android:id="@+id/search_field_main"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:layout_margin="4dp"
+                    android:layout_weight="1"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"                    android:background="@android:color/transparent"
+                    android:fontFamily="@font/tajawal_medium"
+                    android:hint="@string/search_for_movie" />
+                <ImageView
+                    android:layout_width="30dp"
+                    android:id="@+id/search_btn"
+                    android:layout_margin="8dp"
+                    android:src="@drawable/search"
+                    android:layout_gravity="center"
+                    android:layout_height="30dp"/>
+
+            </LinearLayout>
+
+            <com.google.android.material.tabs.TabLayout
+                android:id="@+id/tabDots"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="8dp"
+                android:foregroundGravity="center"
+                app:tabMaxWidth="0dp"
+                app:tabGravity="fill"
+                app:tabMode="scrollable"
+                android:elevation="4dp"
+                app:tabIndicatorHeight="0dp"
+                app:tabBackground="@drawable/tab_background"
+                android:layoutDirection="ltr"
+                android:layout_alignParentStart="true"
+                app:tabTextColor="@color/black"
+                app:tabSelectedTextColor="@color/white"
+
+                />
+            <androidx.viewpager2.widget.ViewPager2
+                android:id="@+id/pager"
+                android:layout_marginTop="10dp"
+                android:layout_below="@+id/tabDots"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:layout_width="match_parent"
+                android:id="@+id/recycler_movies"
+                tools:itemCount="4"
+                app:spanCount="2"
+                app:layoutManager="androidx.recyclerview.widget.GridLayoutManager"
+
+                tools:listitem="@layout/row_movie"
+                android:layout_height="match_parent"/>
+
+        </LinearLayout>
+        <ProgressBar
+            android:layout_width="wrap_content"
+            android:layout_centerInParent="true"
+            android:visibility="gone"
+            android:id="@+id/progressBar"
+            android:indeterminateTint="@color/black"
+            android:layout_height="wrap_content"/>
+    </RelativeLayout>
+
+</layout>
