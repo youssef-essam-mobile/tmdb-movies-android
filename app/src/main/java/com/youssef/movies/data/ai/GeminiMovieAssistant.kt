@@ -6,12 +6,15 @@ import com.youssef.movies.ai.AssistantResponseParser
 import com.youssef.movies.ai.AssistantSchema
 import com.youssef.movies.ai.AssistantTools
 import com.youssef.movies.ai.GeminiErrors
+import com.youssef.movies.ai.GeminiStreamParser
+import com.youssef.movies.ai.PartialJsonSummary
 import com.youssef.movies.ai.TmdbToolExecutor
 import com.youssef.movies.ai.asJsonObjectOrNull
 import com.youssef.movies.ai.stringOrNull
 import com.youssef.movies.config.GeminiConfig
 import com.youssef.movies.domain.models.AssistantAnswer
 import com.youssef.movies.domain.models.Movie
+import com.youssef.movies.domain.models.Recommendation
 import com.youssef.movies.domain.repository.MovieAssistant
 import com.youssef.movies.network.GeminiEndPoint
 import kotlinx.coroutines.CancellationException
@@ -26,13 +29,17 @@ import javax.inject.Singleton
 
 /**
  * The assistant: the model decides which TMDB tools to call, this class runs them, and the answer
- * comes back as structured JSON.
+ * comes back as structured JSON that is streamed to the screen.
  *
  * One round is one Gemini request. A round that asks for tools is answered with the tool output and
- * the conversation continues; when the model stops asking, a final request with
- * `responseMimeType: application/json` and the answer schema turns what it gathered into cards.
+ * the conversation continues; when the model stops asking, a final streamed request with
+ * `responseMimeType: application/json` and the answer schema produces the summary and the cards.
  * Splitting it that way keeps the tool loop simple and means the JSON request never has to compete
  * with function calling in the same call.
+ *
+ * The streamed request is the same JSON answer as before, read as it is generated: the summary
+ * field is pulled out of the partial JSON on every event and emitted so the screen can write it,
+ * and the finished text is parsed into cards at the end. One request, one answer, nothing extra.
  */
 @Singleton
 class GeminiMovieAssistant @Inject constructor(
@@ -78,34 +85,87 @@ class GeminiMovieAssistant @Inject constructor(
             round++
         }
 
-        val answer = AssistantResponseParser.parse(
-            textOf(firstContent(callGemini(contents, withTools = false))),
-        )
+        val streamed = openAnswerStream(contents)
+        val partial = PartialJsonSummary()
+        var written = ""
+        try {
+            val source = streamed.source()
+            while (true) {
+                val line = withContext(ioDispatcher) { source.readUtf8Line() } ?: break
+                val delta = GeminiStreamParser.textDelta(line) ?: continue
+                if (delta.isEmpty()) continue
+                partial.append(delta)
+                val soFar = partial.summary
+                if (soFar.length > written.length) {
+                    written = soFar
+                    emit(AssistantAnswer(summary = soFar, streaming = true))
+                }
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (io: IOException) {
+            throw IllegalStateException(NETWORK_MESSAGE, io)
+        } finally {
+            runCatching { streamed.close() }
+        }
 
+        val answer = AssistantResponseParser.parse(partial.rawText)
         emit(
             answer.copy(
-                recommendations = answer.recommendations.map { recommendation ->
-                    // Poster, overview and rating come from the TMDB rows the tools returned, never
-                    // from the model, so a card cannot show a poster for a movie that does not exist.
-                    val movie = recommendation.tmdbId?.let { moviesById[it] }
-                    recommendation.copy(
-                        posterPath = movie?.poster_path,
-                        overview = movie?.overview,
-                        voteAverage = movie?.vote_average,
-                    )
-                },
+                recommendations = enrich(answer.recommendations, moviesById),
                 toolsUsed = usedTools.distinct(),
+                streaming = false,
             ),
         )
     }
 
-    private suspend fun callGemini(contents: JsonArray, withTools: Boolean): JsonObject {
-        val requestContents = JsonArray().apply { contents.forEach { add(it) } }
-        if (!withTools) {
-            requestContents.add(textContent(ROLE_USER, STRUCTURED_ANSWER_INSTRUCTION))
-        }
+    /**
+     * Poster, overview and rating come from the TMDB rows the tools returned, never from the model,
+     * so a card cannot show a poster for a movie that does not exist.
+     */
+    private fun enrich(
+        recommendations: List<Recommendation>,
+        moviesById: Map<Int, Movie>,
+    ): List<Recommendation> = recommendations.map { recommendation ->
+        val movie = recommendation.tmdbId?.let { moviesById[it] }
+        recommendation.copy(
+            posterPath = movie?.poster_path,
+            overview = movie?.overview,
+            voteAverage = movie?.vote_average,
+        )
+    }
 
-        val request = JsonObject().apply {
+    private suspend fun openAnswerStream(contents: JsonArray) = try {
+        withContext(ioDispatcher) {
+            gemini.streamGenerateContent(config.model, config.apiKey, STREAM_ALT, answerRequest(contents))
+        }
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (http: HttpException) {
+        throw IllegalStateException(GeminiErrors.describe(http.code(), errorBodyOf(http)), http)
+    } catch (io: IOException) {
+        throw IllegalStateException(NETWORK_MESSAGE, io)
+    }
+
+    private suspend fun callGemini(contents: JsonArray, withTools: Boolean): JsonObject = try {
+        withContext(ioDispatcher) {
+            gemini.generateContent(config.model, config.apiKey, request(contents, withTools))
+        }
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (http: HttpException) {
+        throw IllegalStateException(GeminiErrors.describe(http.code(), errorBodyOf(http)), http)
+    } catch (io: IOException) {
+        throw IllegalStateException(NETWORK_MESSAGE, io)
+    }
+
+    private fun errorBodyOf(http: HttpException): String? =
+        runCatching { http.response()?.errorBody()?.string() }.getOrNull()
+
+    private fun request(contents: JsonArray, withTools: Boolean): JsonObject {
+        val requestContents = JsonArray().apply { contents.forEach { add(it) } }
+        if (!withTools) requestContents.add(textContent(ROLE_USER, STRUCTURED_ANSWER_INSTRUCTION))
+        return JsonObject().apply {
             add("contents", requestContents)
             add("systemInstruction", JsonObject().apply {
                 add("parts", JsonArray().apply { add(textPart(SYSTEM_INSTRUCTION)) })
@@ -122,18 +182,10 @@ class GeminiMovieAssistant @Inject constructor(
                 })
             }
         }
-
-        return try {
-            withContext(ioDispatcher) { gemini.generateContent(config.model, config.apiKey, request) }
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (http: HttpException) {
-            val body = runCatching { http.response()?.errorBody()?.string() }.getOrNull()
-            throw IllegalStateException(GeminiErrors.describe(http.code(), body), http)
-        } catch (io: IOException) {
-            throw IllegalStateException(NETWORK_MESSAGE, io)
-        }
     }
+
+    /** The answer request: the same conversation, no tools, JSON out, plus the JSON instruction. */
+    private fun answerRequest(contents: JsonArray): JsonObject = request(contents, withTools = false)
 
     /** The content of the first candidate, or a readable reason why Gemini did not answer. */
     private fun firstContent(response: JsonObject): JsonObject {
@@ -165,14 +217,6 @@ class GeminiMovieAssistant @Inject constructor(
         })
     }
 
-    private fun textOf(content: JsonObject): String =
-        content.getAsJsonArray("parts")
-            ?.mapNotNull { it.asJsonObjectOrNull() }
-            ?.filter { it.get("thought")?.asBooleanOrFalse() != true }
-            ?.mapNotNull { part -> part.get("text")?.takeIf { it.isJsonPrimitive }?.asString }
-            ?.joinToString("")
-            .orEmpty()
-
     private fun textContent(role: String, text: String) = JsonObject().apply {
         addProperty("role", role)
         add("parts", JsonArray().apply { add(textPart(text)) })
@@ -180,13 +224,11 @@ class GeminiMovieAssistant @Inject constructor(
 
     private fun textPart(text: String) = JsonObject().apply { addProperty("text", text) }
 
-    private fun com.google.gson.JsonElement.asBooleanOrFalse(): Boolean =
-        isJsonPrimitive && asJsonPrimitive.isBoolean && asBoolean
-
     companion object {
         /** Enough rounds for search, then details, then a similar lookup, with one to spare. */
         const val MAX_TOOL_ROUNDS = 4
         private const val ROLE_USER = "user"
+        private const val STREAM_ALT = "sse"
 
         const val EMPTY_QUESTION = "Type what you want to watch first."
         const val NETWORK_MESSAGE = "Could not reach Gemini. Check your connection and try again."

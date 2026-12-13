@@ -19,7 +19,8 @@ import retrofit2.Response
 
 /**
  * The whole assistant loop, with both HTTP clients faked: what the model asks for is what TMDB is
- * asked for, the answer comes back as cards, and every failure is a readable message.
+ * asked for, the answer streams to the screen and ends as cards, and every failure is a readable
+ * message.
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class GeminiMovieAssistantTest {
@@ -32,35 +33,38 @@ class GeminiMovieAssistantTest {
         config: GeminiConfig = GeminiConfig(apiKey = "test-key", model = "test-model"),
     ) = GeminiMovieAssistant(gemini, TmdbToolExecutor(api, dispatcher), config, dispatcher)
 
+    private fun conjuringEndPoint() = FakeEndPoint(
+        moviesResponse = moviesPage(
+            movie(138843, "The Conjuring").copy(
+                release_date = "2013-07-18",
+                poster_path = "/conjuring.jpg",
+                overview = "Paranormal investigators Ed and Lorraine Warren work to help a family.",
+            ),
+        ),
+    )
+
     @Test
     fun `a tool call is executed and its result goes back to the model`() = runTest {
-        val api = FakeEndPoint(
-            moviesResponse = moviesPage(
-                movie(138843, "The Conjuring").copy(
-                    release_date = "2013-07-18",
-                    poster_path = "/conjuring.jpg",
-                    overview = "Paranormal investigators Ed and Lorraine Warren work to help a family.",
-                ),
-            ),
-        )
         val gemini = FakeGeminiEndPoint()
         gemini.answerWith {
             geminiResponse(functionCallPart(AssistantTools.SEARCH_MOVIES, """{"query":"The Conjuring"}"""))
         }
         gemini.answerWith { geminiResponse(textPart("I found it.")) }
-        gemini.answerWith {
-            geminiResponse(
-                textPart(
-                    """{"summary":"Light horror for the family.","recommendations":[
-                        {"title":"The Conjuring","year":2013,"reason":"Scares without gore.","tmdb_id":138843}]}""",
-                ),
+        gemini.streamWith {
+            sse(
+                """{"summary":"Light horror for the family.","recommendations":[
+                    {"title":"The Conjuring","year":2013,"reason":"Scares without gore.","tmdb_id":138843}]}""",
             )
         }
 
-        val answer = assistant(gemini, api).ask("اقترحلي فيلم رعب خفيف أشوفه مع العيلة").toList().single()
+        val answer = assistant(gemini, conjuringEndPoint())
+            .ask("اقترحلي فيلم رعب خفيف أشوفه مع العيلة")
+            .toList()
+            .last()
 
-        // 1: the tool round, 2: the model's follow-up, 3: the structured answer
-        assertEquals(3, gemini.requests.size)
+        // two tool rounds, then one streamed answer
+        assertEquals(2, gemini.requests.size)
+        assertEquals(1, gemini.streamRequests.size)
 
         val declarations = gemini.requests[0].getAsJsonArray("tools")[0].asJsonObject
             .getAsJsonArray("functionDeclarations")
@@ -72,12 +76,13 @@ class GeminiMovieAssistantTest {
         val toolRows = toolResponse.getAsJsonObject("response").getAsJsonArray("results")
         assertEquals("The Conjuring", toolRows[0].asJsonObject.get("title").asString)
 
-        val finalRequest = gemini.requests[2]
+        // the streamed request is the JSON one, and it carries no tools
+        val streamRequest = gemini.streamRequests[0]
         assertEquals(
             "application/json",
-            finalRequest.getAsJsonObject("generationConfig").get("responseMimeType").asString,
+            streamRequest.getAsJsonObject("generationConfig").get("responseMimeType").asString,
         )
-        assertFalse(finalRequest.has("tools"))
+        assertFalse(streamRequest.has("tools"))
 
         val card = answer.recommendations.single()
         assertEquals("The Conjuring", card.title)
@@ -88,6 +93,42 @@ class GeminiMovieAssistantTest {
         assertEquals(7.5, card.voteAverage!!, 0.001)
         assertEquals(listOf(AssistantTools.SEARCH_MOVIES), answer.toolsUsed)
         assertEquals("Light horror for the family.", answer.summary)
+        assertFalse(answer.streaming)
+    }
+
+    @Test
+    fun `the summary streams in pieces before the cards arrive`() = runTest {
+        val gemini = FakeGeminiEndPoint()
+        gemini.answerWith {
+            geminiResponse(functionCallPart(AssistantTools.SEARCH_MOVIES, """{"query":"The Conjuring"}"""))
+        }
+        gemini.answerWith { geminiResponse(textPart("done")) }
+        gemini.streamWith {
+            sse("{\"summary\":\"Three ") +
+                sse("light films") +
+                sse("\",\"recommendations\":[{\"title\":\"The Conjuring\",\"year\":2013," +
+                    "\"reason\":\"Scares without gore.\",\"tmdb_id\":138843}]}")
+        }
+
+        val emissions = assistant(gemini, conjuringEndPoint()).ask("something light").toList()
+
+        assertTrue("expected the pieces and then the answer", emissions.size >= 3)
+
+        val pieces = emissions.dropLast(1)
+        assertTrue(pieces.all { it.streaming })
+        assertTrue(pieces.all { it.recommendations.isEmpty() })
+        assertEquals("Three ", pieces.first().summary)
+        assertEquals("Three light films", pieces.last().summary)
+        // the screen only ever gets longer text, never a rewrite of what it already showed
+        assertEquals(
+            pieces.map { it.summary.orEmpty().length }.sorted(),
+            pieces.map { it.summary.orEmpty().length },
+        )
+
+        val final = emissions.last()
+        assertFalse(final.streaming)
+        assertEquals("Three light films", final.summary)
+        assertEquals("/conjuring.jpg", final.recommendations.single().posterPath)
     }
 
     @Test
@@ -99,7 +140,7 @@ class GeminiMovieAssistantTest {
             )
         }
         gemini.answerWith { geminiResponse(textPart("ok")) }
-        gemini.answerWith { geminiResponse(textPart("""{"summary":"s","recommendations":[]}""")) }
+        gemini.streamWith { sse("""{"summary":"s","recommendations":[]}""") }
 
         assistant(gemini).ask("something like Dune").toList()
 
@@ -116,6 +157,7 @@ class GeminiMovieAssistantTest {
 
         assertEquals(GeminiConfig.MISSING_KEY_MESSAGE, failure?.message)
         assertTrue(gemini.requests.isEmpty())
+        assertTrue(gemini.streamRequests.isEmpty())
     }
 
     @Test
@@ -141,7 +183,7 @@ class GeminiMovieAssistantTest {
     fun `an answer the app cannot read becomes a clear message`() = runTest {
         val gemini = FakeGeminiEndPoint()
         gemini.answerWith { geminiResponse(textPart("I have no idea.")) }
-        gemini.answerWith { geminiResponse(textPart("I have no idea.")) }
+        gemini.streamWith { sse("I have no idea.") }
 
         val failure = runCatching { assistant(gemini).ask("anything").toList() }.exceptionOrNull()
 
@@ -156,11 +198,12 @@ class GeminiMovieAssistantTest {
                 geminiResponse(functionCallPart(AssistantTools.SEARCH_MOVIES, """{"query":"Dune"}"""))
             }
         }
-        gemini.answerWith { geminiResponse(textPart("""{"summary":"s","recommendations":[]}""")) }
+        gemini.streamWith { sse("""{"summary":"s","recommendations":[]}""") }
 
-        val answer = assistant(gemini).ask("anything").toList().single()
+        val answer = assistant(gemini).ask("anything").toList().last()
 
-        assertEquals(GeminiMovieAssistant.MAX_TOOL_ROUNDS + 1, gemini.requests.size)
+        assertEquals(GeminiMovieAssistant.MAX_TOOL_ROUNDS, gemini.requests.size)
+        assertEquals(1, gemini.streamRequests.size)
         assertEquals(0, answer.recommendations.size)
     }
 }

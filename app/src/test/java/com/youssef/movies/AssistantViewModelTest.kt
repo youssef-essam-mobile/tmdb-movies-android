@@ -28,10 +28,12 @@ class AssistantViewModelTest {
     private val dispatcher = StandardTestDispatcher()
 
     private class FakeAssistant(
-        var answer: AssistantAnswer = AssistantAnswer(
-            summary = "One pick",
-            recommendations = listOf(
-                Recommendation(title = "Dune", year = 2021, reason = "Big screen sci-fi.", tmdbId = 438631),
+        var emissions: List<AssistantAnswer> = listOf(
+            AssistantAnswer(
+                summary = "One pick",
+                recommendations = listOf(
+                    Recommendation(title = "Dune", year = 2021, reason = "Big screen sci-fi.", tmdbId = 438631),
+                ),
             ),
         ),
         var failure: Exception? = null,
@@ -42,7 +44,7 @@ class AssistantViewModelTest {
         override fun ask(question: String): Flow<AssistantAnswer> = flow {
             questions.add(question)
             failure?.let { throw it }
-            emit(answer)
+            emissions.forEach { emit(it) }
         }
     }
 
@@ -91,8 +93,36 @@ class AssistantViewModelTest {
     }
 
     @Test
+    fun `a streamed summary shows on the screen before the cards`() = runTest(dispatcher) {
+        val assistant = FakeAssistant(
+            emissions = listOf(
+                AssistantAnswer(summary = "Three light", streaming = true),
+                AssistantAnswer(
+                    summary = "Three light films",
+                    recommendations = listOf(
+                        Recommendation(title = "Dune", year = 2021, reason = "Big screen sci-fi.", tmdbId = 438631),
+                    ),
+                ),
+            ),
+        )
+        val viewModel = AssistantViewModel(assistant, GeminiConfig(apiKey = "test-key"))
+
+        viewModel.ask("something light")
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        // the partial answer is shown, not thrown away as empty
+        assertEquals(Status.SUCCESS, state.status)
+        assertEquals("Three light films", state.data?.summary)
+        assertEquals("Dune", state.data?.recommendations?.single()?.title)
+    }
+
+    @Test
     fun `an empty answer is an error, not an empty screen`() = runTest(dispatcher) {
-        val viewModel = AssistantViewModel(FakeAssistant(answer = AssistantAnswer()), GeminiConfig(apiKey = "test-key"))
+        val viewModel = AssistantViewModel(
+            FakeAssistant(emissions = listOf(AssistantAnswer())),
+            GeminiConfig(apiKey = "test-key"),
+        )
 
         viewModel.ask("something light")
         advanceUntilIdle()

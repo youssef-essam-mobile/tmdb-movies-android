@@ -46,7 +46,11 @@ class AssistantViewModel @Inject constructor(
             _state.value = Resource.loading(null)
             try {
                 assistant.ask(prompt).collect { answer ->
-                    _state.value = if (answer.recommendations.isEmpty() && answer.summary.isNullOrBlank()) {
+                    // A streamed summary arrives before the cards do, so only the finished answer
+                    // can be judged empty.
+                    _state.value = if (!answer.streaming && answer.recommendations.isEmpty() &&
+                        answer.summary.isNullOrBlank()
+                    ) {
                         Resource.error(null, EMPTY_ANSWER_MESSAGE)
                     } else {
                         Resource.success(answer)

@@ -76,12 +76,15 @@ class AssistantFragment : Fragment() {
     }
 
     private fun render(state: Resource<AssistantAnswer>) {
-        val loading = state.status == Status.LOADING
-        val message = state.message?.takeIf { state.status == Status.ERROR }
         val answer = state.data
+        val streaming = answer?.streaming == true
+        // The spinner covers the wait before the first word; once text is arriving the summary
+        // itself is the progress, and the button stays off until the cards land.
+        val waiting = state.status == Status.LOADING || (streaming && answer?.summary.isNullOrBlank())
+        val message = state.message?.takeIf { state.status == Status.ERROR }
 
-        binding.progress.visibility = if (loading) View.VISIBLE else View.GONE
-        binding.askButton.isEnabled = !loading
+        binding.progress.visibility = if (waiting) View.VISIBLE else View.GONE
+        binding.askButton.isEnabled = !waiting && !streaming
 
         binding.message.text = message.orEmpty()
         binding.message.visibility = if (message.isNullOrBlank()) View.GONE else View.VISIBLE

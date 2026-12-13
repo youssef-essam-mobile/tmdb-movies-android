@@ -80,13 +80,28 @@ text. It is grounded: the model can only recommend a movie it got back from TMDB
 2. The model answers with a function call. `TmdbToolExecutor` runs it against the real TMDB API
    (`/search/movie`, `/movie/{id}`, `/movie/{id}/similar`) and the trimmed result goes back to the
    model as a `functionResponse`. That repeats, up to four rounds.
-3. When the model stops asking for tools, one more request runs without tools and with
-   `generationConfig.responseMimeType: application/json` plus a `responseSchema`. The final answer
-   is JSON: a short summary and up to three recommendations, each with `title`, `year`, `reason`
-   and `tmdb_id`.
-4. `AssistantResponseParser` turns that JSON into `Recommendation` cards. The poster, overview and
-   rating on each card are filled from the TMDB rows the tools returned, so the screen never shows
-   a poster the model made up.
+3. When the model stops asking for tools, one more request runs without tools, with
+   `generationConfig.responseMimeType: application/json` plus a `responseSchema`, streamed with
+   `streamGenerateContent?alt=sse`. The final answer is JSON: a short summary and up to three
+   recommendations, each with `title`, `year`, `reason` and `tmdb_id`.
+4. `AssistantResponseParser` turns the finished JSON into `Recommendation` cards. The poster,
+   overview and rating on each card are filled from the TMDB rows the tools returned, so the screen
+   never shows a poster the model made up.
+
+### Streaming
+
+The answer request is the same JSON request as before, read as it is generated. Every server-sent
+event carries another fragment of that JSON, and `PartialJsonSummary` reads the `summary` string out
+of the partial text and emits it, so the summary is written on the screen while the rest of the
+answer is still being produced. When the stream ends, the finished text is parsed once into cards,
+and the cards appear in a single step after the text.
+
+That is how the two things share one call: the summary streams out of JSON that is still arriving,
+and the cards can only be parsed once that JSON is complete. No second request, no extra tokens, and
+no half-parsed recommendation on the screen.
+
+An escape split across two events is held back rather than drawn: a lone backslash or a `\u06` cut
+in half would otherwise show up as a broken character.
 
 The model's own turns are echoed back to it exactly as they arrived. Gemini 3 attaches a thought
 signature to a function call, and a turn rebuilt from the fields this app happens to know about
@@ -125,7 +140,7 @@ Requirements: JDK 17 and an Android SDK with platform 36.
 
 ## Tests
 
-`./gradlew :app:testDebugUnitTest` runs 33 unit tests, all on the JVM:
+`./gradlew :app:testDebugUnitTest` runs 48 unit tests, all on the JVM:
 
 - `MainRepoImpTest` (5 tests): a successful response is returned and cached under its genre; a
   network failure falls back to the cached rows; a failure with an empty cache surfaces the
@@ -140,11 +155,17 @@ Requirements: JDK 17 and an Android SDK with platform 36.
 - `AssistantResponseParserTest` (6 tests): the model's JSON becomes cards, including an answer
   wrapped in a code fence and a year sent as text; an entry without a title is dropped; text with
   no JSON raises a format error.
-- `GeminiMovieAssistantTest` (6 tests): a tool call really runs and its result goes back to the
-  model, the model's turn is echoed with its thought signature, no key means no request, an HTTP
-  error shows Gemini's own message, an unreadable answer and the round limit end cleanly.
-- `AssistantViewModelTest` (5 tests): missing key, blank question, a successful answer, an empty
-  answer, and a failure.
+- `GeminiMovieAssistantTest` (7 tests): a tool call really runs and its result goes back to
+  the model, the model's turn is echoed with its thought signature, the summary streams in pieces
+  before the cards arrive, no key means no request, an HTTP error shows Gemini's own message, an
+  unreadable answer and the round limit end cleanly.
+- `GeminiStreamParserTest` (6 tests): the text fragment is read out of a `data:` event, and the
+  `[DONE]` marker, blank lines, non-event lines, empty chunks and thought parts are skipped.
+- `PartialJsonSummaryTest` (7 tests): the summary is readable while the JSON is still
+  incomplete, including escaped quotes, an escape split across two events, and a key that has not
+  arrived yet.
+- `AssistantViewModelTest` (6 tests): missing key, blank question, a successful answer, a
+  streamed summary shown before the cards, an empty answer, and a failure.
 
 Every one of them runs without a Gemini or TMDB key: the HTTP clients are faked, so the suite works
 offline.
