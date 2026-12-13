@@ -11,6 +11,17 @@
     <string name="text_validation_error_empty_field">Empty Field</string>
 
     <string name="search_for_movie">Search For Movie</string>
+
+    <string name="open_assistant">Ask the AI assistant</string>
+    <string name="assistant_title">AI movie assistant</string>
+    <string name="assistant_intro">Say what you want to watch. The assistant looks it up on TMDB before it answers.</string>
+    <string name="assistant_question_hint">Suggest a light horror movie for the family</string>
+    <string name="assistant_ask">Ask</string>
+    <string name="assistant_poster_description">Movie poster</string>
+    <plurals name="assistant_tools_used">
+        <item quantity="one">Grounded with %1$d TMDB lookup</item>
+        <item quantity="other">Grounded with %1$d TMDB lookups</item>
+    </plurals>
     <string name="reviews">Reviews</string>
 
 

@@ -17,6 +17,9 @@
         <action
             android:id="@+id/action_main_to_searchFragment"
             app:destination="@id/searchFragment" />
+        <action
+            android:id="@+id/action_main_to_assistantFragment"
+            app:destination="@id/assistantFragment" />
     </fragment>
     <fragment
         android:id="@+id/Movie_details"
@@ -37,6 +40,15 @@
         android:label="Search" >
         <action
             android:id="@+id/action_searchFragment_to_Movie_details"
+            app:destination="@id/Movie_details" />
+    </fragment>
+    <fragment
+        android:id="@+id/assistantFragment"
+        android:name="com.youssef.movies.presentation.fragments.assistant.AssistantFragment"
+        android:label="@string/assistant_title"
+        tools:layout="@layout/fragment_assistant">
+        <action
+            android:id="@+id/action_assistant_to_Movie_details"
             app:destination="@id/Movie_details" />
     </fragment>
 </navigation>

@@ -1,6 +1,8 @@
 package com.youssef.movies.di
 
+import com.youssef.movies.data.ai.GeminiMovieAssistant
 import com.youssef.movies.data.repository.MainRepoImp
+import com.youssef.movies.domain.repository.MovieAssistant
 import com.youssef.movies.domain.repository.MainRepo
 import dagger.Binds
 import dagger.Module
@@ -32,6 +34,10 @@ abstract class RepositoriesModule {
     @Singleton
     @Binds
     abstract fun insertUserRepo(impl: MainRepoImp): MainRepo
+
+    @Singleton
+    @Binds
+    abstract fun bindMovieAssistant(impl: GeminiMovieAssistant): MovieAssistant
 
 
 }

@@ -137,6 +137,10 @@ class MainFragment : Fragment() {
         viewModel.getGenre()
         gAdapter = GenreViewPagerAdapter(fragmentManager = childFragmentManager, lifecycle)
 
+        binding.assistantBtn.setOnClickListener {
+            findNavController().navigate(R.id.action_main_to_assistantFragment)
+        }
+
 
         //handle Search Actions
         binding.searchBtn.setOnClickListener {

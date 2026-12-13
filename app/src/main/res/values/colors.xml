@@ -9,4 +9,6 @@
     <color name="white">#FFFFFFFF</color>
     <color name="grey">#808080</color>
     <color name="yellow">#fdbc01</color>
+    <color name="error_red">#FFB3261E</color>
+    <color name="muted_grey">#FF6B6B6B</color>
 </resources>

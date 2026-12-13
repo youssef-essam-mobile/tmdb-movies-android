@@ -16,6 +16,13 @@ if (localPropertiesFile.exists()) {
 }
 def tmdbApiKey = localProperties.getProperty("TMDB_API_KEY", "")
 
+// The Gemini key and model for the AI assistant. Same rule as the TMDB key: read from
+// local.properties, which is git-ignored, and never written into a committed file.
+def geminiApiKey = localProperties.getProperty("GEMINI_API_KEY", "")
+// Gemini 2.5 is retired; the models page lists 3.8 Flash. Override with GEMINI_MODEL when a
+// newer model is the better default for you.
+def geminiModel = localProperties.getProperty("GEMINI_MODEL", "gemini-3.8-flash")
+
 android {
     namespace 'com.youssef.movies'
     compileSdk 36
@@ -28,6 +35,8 @@ android {
         versionName "1.0"
         multiDexEnabled true
         buildConfigField "String", "TMDB_API_KEY", "\"${tmdbApiKey}\""
+        buildConfigField "String", "GEMINI_API_KEY", "\"${geminiApiKey}\""
+        buildConfigField "String", "GEMINI_MODEL", "\"${geminiModel}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -16,6 +16,9 @@ this project exists rather than being another screen-shuffle demo.
 - **Movies per genre** in a two-column grid (`GET /genre/{id}/movies`).
 - **Movie details**: poster, rating, release date and overview.
 - **Search** by title (`GET /search/movie`).
+- **AI assistant**: a sentence in your own words ("a light horror movie for the family") goes to
+  Gemini, which calls TMDB tools and answers with cards: poster, title, year and the reason it
+  picked each movie.
 - **Offline fallback**: every successful genre response is written to Room. When a request fails,
   the repository serves the cached rows for that genre instead of an empty screen. Search falls
   back to the cached titles too. When there is nothing cached either, the screen shows the real
@@ -25,12 +28,15 @@ this project exists rather than being another screen-shuffle demo.
 
 ```
 app/src/main/java/com/youssef/movies/
-  presentation/     Fragments + MainViewModel (StateFlow<Resource<T>>), DataBinding layouts
+  presentation/     Fragments + ViewModels (StateFlow<Resource<T>>), DataBinding layouts
+    assistant/      AssistantFragment + AssistantViewModel: the AI screen
   domain/           Models and the MainRepo interface
   data/
     repository/     MainRepoImp: network first, Room cache as the fallback
     db/             Room entity, DAO, database, type converters
-  network/          Retrofit EndPoint + the interceptor that adds the API key
+  network/          Retrofit EndPoint + the interceptor that adds the API key, GeminiEndPoint
+  ai/               Tool declarations, the answer schema, the TMDB tool executor, the parser
+  data/ai/          GeminiMovieAssistant: the tool-calling loop
   di/               Hilt modules (API, database, dispatcher, config)
   config/           TmdbConfig: wraps the build-time key so the ViewModel is testable
 ```
@@ -62,6 +68,51 @@ exposed through `BuildConfig.TMDB_API_KEY`.
 **If the key is missing**, the app does not crash and does not send a doomed request: every screen
 shows `No TMDB API key found. Add TMDB_API_KEY=your_key to local.properties and rebuild.`
 
+## AI assistant (Gemini)
+
+A second screen asks Gemini for movie suggestions and draws the answer as cards instead of raw
+text. It is grounded: the model can only recommend a movie it got back from TMDB.
+
+### How one request runs
+
+1. The user's sentence goes to `generateContent` with three function declarations:
+   `search_movies`, `movie_details` and `similar_movies`.
+2. The model answers with a function call. `TmdbToolExecutor` runs it against the real TMDB API
+   (`/search/movie`, `/movie/{id}`, `/movie/{id}/similar`) and the trimmed result goes back to the
+   model as a `functionResponse`. That repeats, up to four rounds.
+3. When the model stops asking for tools, one more request runs without tools and with
+   `generationConfig.responseMimeType: application/json` plus a `responseSchema`. The final answer
+   is JSON: a short summary and up to three recommendations, each with `title`, `year`, `reason`
+   and `tmdb_id`.
+4. `AssistantResponseParser` turns that JSON into `Recommendation` cards. The poster, overview and
+   rating on each card are filled from the TMDB rows the tools returned, so the screen never shows
+   a poster the model made up.
+
+The model's own turns are echoed back to it exactly as they arrived. Gemini 3 attaches a thought
+signature to a function call, and a turn rebuilt from the fields this app happens to know about
+would drop it and break the next request.
+
+The screen says `Grounded with N TMDB lookups` under the summary, which is the count of tool calls
+that actually ran for that answer.
+
+### The Gemini key
+
+Same rule as the TMDB key: read from `local.properties`, never committed.
+
+```properties
+GEMINI_API_KEY=your_key_here
+# optional: use a different model
+GEMINI_MODEL=gemini-3.8-flash
+```
+
+A free key is at <https://aistudio.google.com/apikey>. The default model is `gemini-3.8-flash`
+because `gemini-2.5-flash` is retired and now routes to another model; the current list is at
+<https://ai.google.dev/gemini-api/docs/models>.
+
+**If the key is missing**, the assistant screen opens with
+`No Gemini API key found. Add GEMINI_API_KEY=your_key to local.properties and rebuild.` and sends
+nothing. Nothing crashes.
+
 ## How to run
 
 Requirements: JDK 17 and an Android SDK with platform 36.
@@ -74,7 +125,7 @@ Requirements: JDK 17 and an Android SDK with platform 36.
 
 ## Tests
 
-`./gradlew :app:testDebugUnitTest` runs 9 unit tests, all on the JVM:
+`./gradlew :app:testDebugUnitTest` runs 33 unit tests, all on the JVM:
 
 - `MainRepoImpTest` (5 tests): a successful response is returned and cached under its genre; a
   network failure falls back to the cached rows; a failure with an empty cache surfaces the
@@ -83,6 +134,20 @@ Requirements: JDK 17 and an Android SDK with platform 36.
 - `MainViewModelTest` (4 tests): a missing API key produces the clear message without a request;
   a successful load ends in `SUCCESS` with the movies; a failing load ends in `ERROR` with the
   reason; genres load into the genre state.
+- `TmdbToolExecutorTest` (7 tests): the three tools read TMDB and trim the payload, a year narrows
+  the search, and an unknown tool or a failing TMDB call comes back as tool data the model can read
+  instead of an exception.
+- `AssistantResponseParserTest` (6 tests): the model's JSON becomes cards, including an answer
+  wrapped in a code fence and a year sent as text; an entry without a title is dropped; text with
+  no JSON raises a format error.
+- `GeminiMovieAssistantTest` (6 tests): a tool call really runs and its result goes back to the
+  model, the model's turn is echoed with its thought signature, no key means no request, an HTTP
+  error shows Gemini's own message, an unreadable answer and the round limit end cleanly.
+- `AssistantViewModelTest` (5 tests): missing key, blank question, a successful answer, an empty
+  answer, and a failure.
+
+Every one of them runs without a Gemini or TMDB key: the HTTP clients are faked, so the suite works
+offline.
 
 `AppContextTest` is the one instrumented test (it needs a device or emulator).
 

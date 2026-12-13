@@ -5,6 +5,7 @@ import com.youssef.movies.domain.models.BaseGenre
 import com.youssef.movies.domain.models.BaseMovies
 import com.youssef.movies.domain.models.Genre
 import com.youssef.movies.domain.models.Movie
+import com.youssef.movies.domain.models.MovieDetails
 import com.youssef.movies.network.EndPoint
 
 fun movie(id: Int, title: String) = Movie(id = id, title = title, vote_average = 7.5)
@@ -24,7 +25,20 @@ class FakeEndPoint(
     var failWith: Exception? = null,
 ) : EndPoint {
 
+    var detailsResponse: MovieDetails = MovieDetails(
+        id = 1,
+        title = "Movie one",
+        overview = "A story",
+        release_date = "2013-07-18",
+        runtime = 112,
+        vote_average = 7.5,
+        poster_path = "/one.jpg",
+        genres = listOf(Genre(27, "Horror")),
+    )
+    var similarResponse: BaseMovies = moviesPage(movie(2, "Movie two"))
+
     var movieCalls = 0
+    var detailsCalls = 0
 
     override suspend fun getGenre(): BaseGenre {
         failWith?.let { throw it }
@@ -40,6 +54,17 @@ class FakeEndPoint(
     override suspend fun searchMovie(searchQuery: String?, currentPage: String?, adult: Boolean): BaseMovies {
         failWith?.let { throw it }
         return moviesResponse
+    }
+
+    override suspend fun getMovieDetails(movieId: Int): MovieDetails {
+        detailsCalls++
+        failWith?.let { throw it }
+        return detailsResponse
+    }
+
+    override suspend fun getSimilarMovies(movieId: Int, currentPage: String?): BaseMovies {
+        failWith?.let { throw it }
+        return similarResponse
     }
 }
 
